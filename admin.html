@@ -56,6 +56,8 @@
   #cropCanvas { max-width: 100%; touch-action: none; border-radius: 8px; display: block; cursor: crosshair; background: #eee; }
   #cropPreviewImg { max-width: 100%; border-radius: 8px; border: 1px solid #ddd; display: block; }
   .hint { font-size: 13px; color: #555; margin: 6px 0; }
+  .divider-or { display: flex; align-items: center; gap: 10px; margin: 16px 0 6px; color: #999; font-size: 12px; }
+  .divider-or::before, .divider-or::after { content: ""; flex: 1; height: 1px; background: #e5e7eb; }
 </style>
 </head>
 <body>
@@ -71,6 +73,15 @@
 
 <div class="card" id="uploadCard" style="display:none;">
   <h2>🍱 식단표 이미지 분석</h2>
+
+  <button class="btn btn-secondary" onclick="loadExistingFromSheet()">📥 재업로드 없이 저장된 이번 주 자료 불러오기</button>
+  <p style="font-size:12px;color:#777;margin-top:4px;">
+    누군가 이미 엑셀/PDF로 이번 주 메뉴를 저장해뒀다면, 파일을 다시 올리지 않고
+    시트에 저장된 내용을 그대로 불러옵니다. 코멘트가 비어있는 항목만 아래 "빈 코멘트 AI로 채우기"로 채운 뒤 저장하면 됩니다.
+  </p>
+
+  <div class="divider-or">또는 파일로 직접 분석</div>
+
   <p style="font-size:13px;color:#777;margin-top:-8px;">
     현장에서 식단표 고화질 사진을 업로드하면 자동으로 분석합니다.<br>
     <b>카메라로 직접 촬영</b>하거나 <b>원본 화질</b> 이미지를 사용해주세요 — 카톡 등으로 전달받은 압축 이미지는 인식률이 떨어질 수 있습니다.<br>
@@ -131,6 +142,14 @@
   //   - 실행할 사용자: 나
   //   - 액세스 권한이 있는 사용자: 전체 (Anyone)
   // 발급된 URL은 보통 https://script.google.com/macros/s/xxxxx/exec 형태입니다.
+  //
+  // [중요] "재업로드 없이 저장된 자료 불러오기" 기능은 이 URL의 GET 요청이
+  // index.html(사용자용 화면)이 보는 것과 같은 시트 데이터를 돌려준다고
+  // 가정합니다 — 즉 index.html의 GAS_URL과 여기 WEB_APP_URL이 같은
+  // Apps Script 배포(같은 스프레드시트)를 가리켜야 합니다. 두 URL 문자열이
+  // 다르더라도 같은 프로젝트의 서로 다른 배포본이면 문제없지만, 실제로
+  // 다른 스프레드시트라면 "불러오기" 결과가 비어있거나 지난 주 데이터가
+  // 나올 수 있으니 한 번 눌러서 확인해보세요.
   // ────────────────────────────────────────────────────────────
   const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbywimc17IRQnglMOP7omCs0-wDD25w6CNqikhHD2jIp28zvFOf1_kPcSVBZOTv_UN_4CA/exec";
   const MIN_WIDTH = 1600; // 이 값보다 좁으면 저해상도로 간주 (카톡 전달 이미지 등)
@@ -175,6 +194,67 @@
     }
   }
 
+  // ── [추가] 재업로드 없이, 이미 저장된 시트 데이터 불러오기 ──────────
+  // index.html이 GET으로 받는 것과 동일한 형식을 가정:
+  //   { "2026-09-21": { "조식": {menu, side, comment}, "중식": {...}, ... }, ... }
+  function normalizeMealTypeKey_(key) {
+    // 시트/백엔드에서 "조식(7:00~9:00)"처럼 부가 정보가 붙어 올 수 있어
+    // index.html과 동일하게 한글만 남겨서 비교한다.
+    const onlyKorean = String(key || "").replace(/[^ㄱ-ㅎ가-힣]/g, "");
+    for (const t of EXCEL_MEAL_TYPES) if (onlyKorean.startsWith(t)) return t;
+    return onlyKorean || key;
+  }
+
+  async function loadExistingFromSheet() {
+    const status = document.getElementById('status');
+    status.textContent = "⏳ 저장된 이번 주 자료를 불러오는 중...";
+
+    try {
+      const res = await fetch(WEB_APP_URL + "?t=" + Date.now());
+      if (!res.ok) throw new Error("서버 응답 오류: " + res.status);
+      const allData = await res.json();
+
+      if (!allData || typeof allData !== "object") {
+        throw new Error("불러온 데이터 형식을 이해하지 못했습니다.");
+      }
+
+      const items = [];
+      Object.keys(allData).forEach(date => {
+        const dayData = allData[date];
+        if (!dayData || typeof dayData !== "object") return;
+        Object.keys(dayData).forEach(mealKey => {
+          const info = dayData[mealKey] || {};
+          items.push({
+            date,
+            type: normalizeMealTypeKey_(mealKey),
+            main: info.menu || info.main || "",
+            all: info.side || info.all || "",
+            comment: info.comment || "",
+            matched: true,
+            suggestions: []
+          });
+        });
+      });
+
+      if (items.length === 0) {
+        throw new Error("불러올 자료가 없습니다. (시트가 비어있거나, 이 화면의 WEB_APP_URL이 " +
+          "사용자 화면과 다른 백엔드를 가리키고 있을 수 있습니다)");
+      }
+
+      parsedItems = mergeItems_(parsedItems, items);
+      renderTable(parsedItems);
+      document.getElementById('resultCard').style.display = 'block';
+
+      const missing = parsedItems.filter(it => !it.comment || !it.comment.trim()).length;
+      status.textContent = missing > 0
+        ? `✅ 저장된 자료 ${items.length}건을 불러왔습니다. 코멘트가 없는 항목이 ${missing}건 있습니다 — ` +
+          `아래 "💬 빈 코멘트 AI로 채우기"를 눌러 채운 뒤 저장하세요.`
+        : `✅ 저장된 자료 ${items.length}건을 불러왔습니다. 이미 모든 항목에 코멘트가 있습니다.`;
+    } catch (err) {
+      status.innerHTML = `<span style="color:red">❌ ${err.message}</span>`;
+    }
+  }
+
   // ── 이미지 로드 및 해상도 체크 ────────────────────────────
   function loadImageFromFile(file) {
     return new Promise((resolve, reject) => {
@@ -214,10 +294,27 @@
   }
 
   function excelHeaderToIsoDate_(cellText) {
-    const m = String(cellText || "").match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/);
-    if (!m) return null;
-    const [, y, mo, d] = m;
-    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const s = String(cellText || "").trim();
+
+    // 1) 정상적으로 서식이 적용된 "2026/09/21(aaa)" 같은 텍스트
+    const m = s.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+    if (m) {
+      const [, y, mo, d] = m;
+      return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+
+    // 2) [수정] 엑셀 파일의 스타일 정보(styles.xml)가 깨져서 날짜 서식이 사라지고
+    //    SheetJS가 순수 엑셀 시리얼 숫자만 돌려주는 경우를 위한 안전장치.
+    if (/^\d+$/.test(s)) {
+      const serial = parseInt(s, 10);
+      if (serial > 25569 && serial < 73050) { // 대략 1970~2100 사이 값만 날짜로 인정
+        const utcMs = Date.UTC(1899, 11, 30) + serial * 86400000;
+        const d = new Date(utcMs);
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      }
+    }
+
+    return null;
   }
 
   const EXCEL_MEAL_TYPES = ["조식", "간편식", "중식", "석식", "야식"];
@@ -885,7 +982,7 @@
     const rows = parsedItems.map(it => [it.date, it.type, it.main, it.all, it.comment]);
     const csvLines = [header, ...rows].map(row => row.map(csvEscape).join(","));
     // 엑셀에서 한글이 깨지지 않도록 UTF-8 BOM을 붙임
-    const csvContent = "\uFEFF" + csvLines.join("\r\n");
+    const csvContent = "﻿" + csvLines.join("\r\n");
 
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
