@@ -245,7 +245,7 @@
         }
 
         const baseDate = '2026-03-09', patterns = ['C', 'A', 'B'];
-        const teamA = ["배준용", "이명구", "김영중", "김삼동"], teamB = ["권영국", "임종현", "  ", "전준수"];
+        const teamA = ["이명구", "최원태", "김영중", "김삼동"], teamB = ["권영국", "김태언", "심규천", "전준수"];
 
         // 옴니버스 조원 명단 (조별 고정, 순환 없음 / 첫 번째 인원이 조장)
         const omniTeams = {
@@ -319,7 +319,7 @@
                 const diffDays = Math.round((target - base) / 86400000);
                 const dutyCount = Math.floor(diffDays / 3);
                 
-                const members = ["김태언", "이정석", "이태원"];
+                const members = ["임종현", "이정석", "이태원"];
                 const hallIdx = Math.floor(((dutyCount % 6) + 6) % 6 / 2);
                 
                 let hallWorker = members[hallIdx];
